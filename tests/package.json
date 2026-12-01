@@ -7,7 +7,7 @@
     "qualite": "node qualite.js"
   },
   "devDependencies": {
-    "@eslint/js": "9.39.1",
+    "@eslint/js": "10.0.1",
     "@zxing/library": "0.23.0",
     "axe-core": "4.14.0",
     "eslint": "10.14.0",
