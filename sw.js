@@ -102,7 +102,7 @@ self.addEventListener('fetch', (event) => {
 
 // Notification envoyée par GitHub Actions : { titre, corps, tag, ouvrir: { onglet, vue, serie } }
 self.addEventListener('push', (event) => {
-  let d = {};
+  let d;
   try { d = event.data ? event.data.json() : {}; } catch (e) { d = { corps: event.data.text() }; }
   event.waitUntil(self.registration.showNotification(d.titre || 'Ma MangaThèque', {
     body: d.corps || '', icon: 'icones/icone-192.png', tag: d.tag, data: { ouvrir: d.ouvrir || null }

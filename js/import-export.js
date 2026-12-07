@@ -1,10 +1,10 @@
 // Import CSV et import / export de la sauvegarde JSON
 
 function parseCSVLine(text) {
-  let p = '', c = '', r = [];
+  let p = '', r = [];
   let q = false;
   for (let i = 0; i < text.length; i++) {
-    c = text[i];
+    const c = text[i];
     if (c === '"') {
       q = !q;
     } else if (c === ',' && !q) {

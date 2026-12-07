@@ -15,7 +15,7 @@ async function lireJson(url, options = {}, essai = 1) {
   } catch (e) {
     if (essai < 2) { await new Promise(ok => setTimeout(ok, 5000)); return lireJson(url, options, essai + 1); }
     // « fetch failed » seul ne dit rien : la cause (DNS, connexion refusée, délai…) est dans e.cause
-    throw new Error('connexion impossible : ' + ((e.cause && (e.cause.code || e.cause.message)) || e.message));
+    throw new Error('connexion impossible : ' + ((e.cause && (e.cause.code || e.cause.message)) || e.message), { cause: e });
   }
   if (r.status >= 500 && essai < 2) { await new Promise(ok => setTimeout(ok, 5000)); return lireJson(url, options, essai + 1); }
   const texte = await r.text();
