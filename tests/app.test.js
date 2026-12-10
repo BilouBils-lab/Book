@@ -1241,6 +1241,53 @@ test('Scanner : conseil « rapproche-toi » si rien n’est lu au bout de 5 seco
   await fermer();
 });
 
+test('Scanner : caméra multi-objectifs, zoom et lampe quand la caméra les accepte', async ({ navigateur, base }) => {
+  const { page, erreurs, fermer } = await ouvrirApp(navigateur, base);
+  // La caméra « triple » (bascule seule en macro de près) est préférée ; jamais la caméra avant
+  egal(await page.evaluate(() => [
+    meilleureCamera([{ kind: 'videoinput', label: 'Caméra avant', deviceId: 'a' }, { kind: 'videoinput', label: 'Caméra arrière', deviceId: 'b' }, { kind: 'videoinput', label: 'Caméra arrière triple', deviceId: 'c' }]),
+    meilleureCamera([{ kind: 'videoinput', label: 'Back Dual Wide Camera', deviceId: 'd' }]),
+    meilleureCamera([{ kind: 'videoinput', label: 'Caméra arrière', deviceId: 'b' }, { kind: 'audioinput', label: 'Micro', deviceId: 'm' }]),
+    meilleureCamera([{ kind: 'videoinput', label: '', deviceId: 'x' }]),
+    contraintesCamera(null), contraintesCamera('c')
+  ].map(x => x && x.deviceId !== undefined && x.kind ? x.deviceId : x)), [
+    'c', 'd', null, null,
+    { video: { width: { ideal: 1920 }, height: { ideal: 1080 }, facingMode: { ideal: 'environment' } } },
+    { video: { width: { ideal: 1920 }, height: { ideal: 1080 }, deviceId: { exact: 'c' } } }
+  ], 'choix de la caméra et qualité demandée');
+  // Fausse caméra qui accepte un zoom de 1 à 5 et la lampe
+  await page.evaluate(() => {
+    window.reglages = [];
+    window.fausseCamera = { getCapabilities: () => ({ zoom: { min: 1, max: 5 }, torch: true }), applyConstraints: (c) => { reglages.push(c.advanced[0]); return Promise.resolve(); } };
+    document.getElementById('scanner-modal').classList.add('active');
+    preparerReglagesCamera(fausseCamera);
+  });
+  const etat = () => page.evaluate(() => ({
+    zoom: [...document.querySelectorAll('#scanner-zoom button')].map(b => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : '')),
+    lampe: document.getElementById('scanner-lampe').hidden ? null : document.getElementById('scanner-lampe').getAttribute('aria-pressed')
+  }));
+  egal(await etat(), { zoom: ['1×', '2×*', '3×'], lampe: 'false' }, 'zoom 2× par défaut, lampe éteinte');
+  await page.click('#scanner-zoom button >> text=3×');
+  await page.click('#scanner-lampe');
+  await page.waitForFunction(() => document.getElementById('scanner-lampe').getAttribute('aria-pressed') === 'true');
+  egal(await etat(), { zoom: ['1×', '2×', '3×*'], lampe: 'true' }, 'zoom 3× choisi, lampe allumée');
+  egal(await page.evaluate(() => reglages), [{ zoom: 2 }, { zoom: 3 }, { torch: true }], 'réglages envoyés à la caméra');
+  // Le zoom choisi est retenu pour la prochaine fois
+  await page.evaluate(() => { reglages = []; preparerReglagesCamera(fausseCamera); });
+  egal((await etat()).zoom, ['1×', '2×', '3×*'], 'zoom retenu');
+  // Avec le zoom, le conseil propose de reculer et de zoomer
+  await page.evaluate(() => { scanTermine = false; lecteurCodeBarres = { reset() {} }; relancerConseilScan(); });
+  await page.waitForFunction(() => document.getElementById('scanner-statut').textContent.startsWith('💡'), null, { timeout: 7000 });
+  egal(await page.textContent('#scanner-statut'), '💡 Rien de lu ? Si l’image est floue, recule un peu et zoome : le code-barres doit remplir le cadre vert. Évite les reflets.', 'conseil avec zoom');
+  // Caméra sans zoom ni lampe : aucun bouton ; à la fermeture, les réglages disparaissent
+  await page.evaluate(() => preparerReglagesCamera({ getCapabilities: () => ({}) }));
+  egal(await etat(), { zoom: [], lampe: null }, 'rien si la caméra ne les accepte pas');
+  await page.evaluate(() => { preparerReglagesCamera(fausseCamera); fermerScanner(); });
+  egal(await page.evaluate(() => [document.getElementById('scanner-zoom').hidden, document.getElementById('scanner-lampe').hidden]), [true, true], 'réglages cachés à la fermeture');
+  egal(erreurs, [], 'erreurs JavaScript');
+  await fermer();
+});
+
 test('Scan du code-barres depuis une photo', async ({ navigateur, base }) => {
   const isbnDemandes = [];
   const { page, erreurs, fermer } = await ouvrirApp(navigateur, base, {
