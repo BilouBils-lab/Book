@@ -4,6 +4,7 @@
 const FERMETURE_PAR_FOND = {
   'detail-modal': () => fermerModal(),
   'nouveautes-modal': () => fermerNouveautes(),
+  'stats-modal': () => fermerStatistiques(),
   'settings-modal': () => fermerParametres(),
   'inventaire-modal': () => fermerInventaire(),
   'menu-serie-modal': () => fermerMenuSerie(),
@@ -74,4 +75,5 @@ initialiserBibliotheque().then(() => {
   window.addEventListener('online', majEtatReseau);
   window.addEventListener('offline', majEtatReseau);
   majEtatReseau();
+  noterHistoriquePile(); // état de la pile de la semaine, pour le bilan lus / achetés
 });
