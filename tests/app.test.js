@@ -199,6 +199,57 @@ test('Worker : copie de secours de Manga Insight quand le site ne répond plus',
   }
 });
 
+test('Surveillance des sources : pannes passagères réessayées, e-mail 🟡 ou 🔴 qui dit quoi faire', async () => {
+  const { execFile } = require('child_process');
+  const n = 10001;
+  let pannes = {}; // chemin → nombre de réponses 503 encore à donner (Infinity : panne qui dure)
+  let formatChange = false;
+  const serveur = http.createServer((req, res) => {
+    const chemin = new URL(req.url, 'http://x').pathname;
+    const envoyer = (corps) => { res.writeHead(200, { 'Content-Type': 'application/json', 'X-Source': 'site' }); res.end(req.method === 'HEAD' ? '' : JSON.stringify(corps)); };
+    const cle = Object.keys(pannes).find(c => chemin.startsWith(c));
+    if (cle && pannes[cle] > 0) { pannes[cle]--; res.writeHead(503); res.end('indisponible'); return; }
+    if (chemin === '/w/mangainsight/core') return envoyer({ n, generated_at: new Date().toISOString(), col: { year: [], month: [], editor: [] }, dict: { editor: [] } });
+    if (chemin === '/w/mangainsight/rows') return envoyer({ n, ean: [], title: Array.from({ length: n }, (_, i) => formatChange ? 'One Piece ' + i : 'One Piece Vol.' + i) });
+    if (chemin === '/w/isbn') return envoyer({ trouve: true, titre: 'Dragon Ball 1' });
+    if (chemin === '/w/edition') return envoyer({ notices: [{ titre: 'Berserk prestige 1', isbn: '9782344000000' }] });
+    if (chemin === '/w/modeles') return envoyer({ utilises: ['m1'], disponibles: ['m1'] });
+    if (chemin === '/anilist') return envoyer({ data: { Page: { media: [{ title: { romaji: 'One Piece' }, coverImage: { large: 'https://x/1.jpg' } }] } } });
+    if (chemin.startsWith('/jikan')) return envoyer({ data: [{ title: 'Naruto' }] });
+    res.writeHead(404); res.end();
+  });
+  await new Promise(ok => serveur.listen(0, '127.0.0.1', ok));
+  const adresse = `http://127.0.0.1:${serveur.address().port}`;
+  const lancer = () => new Promise(ok => execFile(process.execPath, [path.join(__dirname, 'surveillance.js')], {
+    env: { ...process.env, GITHUB_STEP_SUMMARY: '', SURVEILLANCE_WORKER: adresse + '/w', SURVEILLANCE_ANILIST: adresse + '/anilist', SURVEILLANCE_JIKAN: adresse + '/jikan', SURVEILLANCE_ATTENTE_MS: '50', SURVEILLANCE_PAUSE_MS: '1' }
+  }, (erreur, sortie) => ok({ code: erreur ? erreur.code : 0, sortie })));
+  try {
+    let r = await lancer();
+    egal(r.code, 0, 'tout va bien : pas d’échec (donc pas d’e-mail)');
+    // Panne de quelques minutes : revenue au nouvel essai, pas d'e-mail
+    pannes = { '/w/isbn': 3 };
+    r = await lancer();
+    verifier(r.code === 0 && r.sortie.includes('nouvel essai'), 'panne passagère revenue : pas d’e-mail\n' + r.sortie);
+    // Panne qui dure : avertissement 🟡 « rien à faire »
+    pannes = { '/w/isbn': Infinity };
+    r = await lancer();
+    verifier(r.code === 1 && /::warning title=🟡 Panne passagère probable::BnF : livre par ISBN \(via le Worker\) ne répond pas .*Rien à faire/.test(r.sortie), 'panne qui dure : ligne 🟡\n' + r.sortie);
+    verifier(!r.sortie.includes('::error'), 'une panne n’est pas annoncée comme un changement');
+    // Format changé : 🔴 tout de suite, sans attendre, avec la fonction touchée
+    pannes = {};
+    formatChange = true;
+    r = await lancer();
+    verifier(r.code === 1 && /::error title=🔴 Une source a changé::Manga Insight .* a changé\. Fonction touchée : Onglet À venir.*demande à Claude/.test(r.sortie) && !r.sortie.includes('nouvel essai'), 'changement : ligne 🔴\n' + r.sortie);
+    // Jikan (facultatif) en panne : pas d'échec
+    formatChange = false;
+    pannes = { '/jikan': Infinity };
+    r = await lancer();
+    egal(r.code, 0, 'source facultative en panne : pas d’e-mail');
+  } finally {
+    serveur.close();
+  }
+});
+
 test('Configuration du déploiement du Worker cohérente', async () => {
   const toml = fs.readFileSync(path.join(RACINE, 'worker', 'wrangler.toml'), 'utf8');
   const nom = (toml.match(/^name = "([^"]+)"/m) || [])[1];

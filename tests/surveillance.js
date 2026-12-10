@@ -2,25 +2,43 @@
 // Interroge les VRAIS services, à travers le Worker quand l'app passe par lui, et vérifie que les réponses ont
 // toujours la forme attendue. Un service qui change son format ferait sinon disparaître une fonction en silence.
 // Lancement : `node tests/surveillance.js` (sans dépendance). Code de sortie 1 si une vérification échoue.
+//
+// Chaque problème est classé pour que l'e-mail de GitHub dise clairement quoi faire :
+//  🟡 panne passagère (site injoignable, erreur 5xx, trop de demandes) : on réessaie pendant 30 minutes
+//     avant d'alerter ; si le site revient, tout est vert et aucun e-mail ne part ;
+//  🔴 vrai changement (format des données modifié, modèle d'IA retiré…) : à signaler à Claude.
+// Les messages partent en « annotations » GitHub : ce sont elles qu'on lit dans l'e-mail d'échec.
 
 const WORKER = process.env.SURVEILLANCE_WORKER || 'https://manga-gemini-proxy.nabil-chilla.workers.dev';
 const ANILIST = process.env.SURVEILLANCE_ANILIST || 'https://graphql.anilist.co';
 const JIKAN = process.env.SURVEILLANCE_JIKAN || 'https://api.jikan.moe/v4';
+// Nouveaux essais des pannes passagères : 3 fois, toutes les 10 minutes (raccourci dans les tests)
+const ATTENTE_MS = Number(process.env.SURVEILLANCE_ATTENTE_MS || 10 * 60 * 1000);
+const NOUVEAUX_ESSAIS = 3;
+const PAUSE_MS = Number(process.env.SURVEILLANCE_PAUSE_MS || 5000); // second essai immédiat d'une demande
 
-// Une source peut avoir un raté passager : un second essai 5 secondes plus tard avant de la déclarer en panne
+// Erreur d'une source injoignable ou en panne de son côté (et non d'un changement de format)
+function panne(message, cause) {
+  const e = new Error(message, cause ? { cause } : undefined);
+  e.passager = true;
+  return e;
+}
+
+// Une source peut avoir un raté passager : un second essai quelques secondes plus tard avant de la déclarer en panne
 async function lireJson(url, options = {}, essai = 1) {
   let r;
   try {
     r = await fetch(url, { ...options, signal: AbortSignal.timeout(60000) });
   } catch (e) {
-    if (essai < 2) { await new Promise(ok => setTimeout(ok, 5000)); return lireJson(url, options, essai + 1); }
+    if (essai < 2) { await new Promise(ok => setTimeout(ok, PAUSE_MS)); return lireJson(url, options, essai + 1); }
     // « fetch failed » seul ne dit rien : la cause (DNS, connexion refusée, délai…) est dans e.cause
-    throw new Error('connexion impossible : ' + ((e.cause && (e.cause.code || e.cause.message)) || e.message), { cause: e });
+    throw panne('connexion impossible : ' + ((e.cause && (e.cause.code || e.cause.message)) || e.message), e);
   }
-  if (r.status >= 500 && essai < 2) { await new Promise(ok => setTimeout(ok, 5000)); return lireJson(url, options, essai + 1); }
+  if (r.status >= 500 && essai < 2) { await new Promise(ok => setTimeout(ok, PAUSE_MS)); return lireJson(url, options, essai + 1); }
   const texte = await r.text();
   let corps = null;
   try { corps = JSON.parse(texte); } catch (e) { /* pas du JSON */ }
+  if (r.status >= 500 || r.status === 429) throw panne(`HTTP ${r.status} : ${texte.slice(0, 200)}`);
   if (!r.ok) throw new Error(`HTTP ${r.status} : ${texte.slice(0, 200)}`);
   if (corps === null) throw new Error('réponse qui n\'est pas du JSON : ' + texte.slice(0, 200));
   return corps;
@@ -43,7 +61,7 @@ const verifications = [
     exiger(rows.title.some(t => /^One Piece Vol\./i.test(t || '')), 'One Piece introuvable');
     // Le Worker sert sa copie de secours quand le site ne répond plus : on le signale
     const source = await fetch(WORKER + '/mangainsight/core', { method: 'HEAD', signal: AbortSignal.timeout(60000) }).then(r => r.headers.get('X-Source')).catch(() => null);
-    exiger(source !== 'copie', 'mangainsight.fr ne répond plus : l’app reçoit la copie de secours du Worker');
+    if (source === 'copie') throw panne('mangainsight.fr ne répond plus : l’app reçoit la copie de secours du Worker');
     const age = (Date.now() - new Date(core.generated_at)) / 86400000;
     // Manga Insight est mis à jour à la main, de façon irrégulière : on ne s'alarme qu'après 3 mois sans nouvelles données
     exiger(!(age > 90), `données plus mises à jour depuis ${Math.round(age)} jours (${core.generated_at})`);
@@ -90,26 +108,71 @@ const verifications = [
   }, { facultatif: true }]
 ];
 
+const pause = (ms) => new Promise(ok => setTimeout(ok, ms));
+
+// Une ligne d'annotation GitHub (lue dans l'e-mail d'échec) : pas de retour à la ligne possible
+function annotation(niveau, titre, message) {
+  const propre = (t) => String(t).replace(/%/g, '%25').replace(/\r?\n/g, ' ');
+  console.log(`::${niveau} title=${propre(titre).replace(/[:,]/g, ' ')}::${propre(message)}`);
+}
+
+async function verifierSource(nom, verifier) {
+  try {
+    return { ok: true, detail: await verifier() };
+  } catch (e) {
+    return { ok: false, passager: !!e.passager, message: e.message };
+  }
+}
+
 (async () => {
-  const echecs = [];
-  const avertissements = [];
+  const resultats = new Map();
   for (const [nom, fonction, verifier, options = {}] of verifications) {
-    try {
-      const detail = await verifier();
-      console.log(`✅ ${nom} — ${detail}`);
-    } catch (e) {
-      (options.facultatif ? avertissements : echecs).push(nom);
-      console.log(`${options.facultatif ? '⚠️' : '❌'} ${nom}\n   Fonction touchée : ${fonction}\n   ${e.message}`);
+    resultats.set(nom, { fonction, verifier, options, ...await verifierSource(nom, verifier) });
+  }
+  // Pannes passagères des sources essentielles : nouveaux essais avant d'alerter
+  for (let essai = 1; essai <= NOUVEAUX_ESSAIS; essai++) {
+    const enPanne = [...resultats].filter(([, r]) => !r.ok && r.passager && !r.options.facultatif);
+    if (!enPanne.length) break;
+    console.log(`… ${enPanne.map(([n]) => n).join(' · ')} : ne répond pas, nouvel essai dans ${Math.round(ATTENTE_MS / 60000)} min (${essai}/${NOUVEAUX_ESSAIS})`);
+    await pause(ATTENTE_MS);
+    for (const [nom, r] of enPanne) Object.assign(r, { ok: undefined, passager: undefined, message: undefined }, await verifierSource(nom, r.verifier));
+  }
+  const dureeMin = Math.round(NOUVEAUX_ESSAIS * ATTENTE_MS / 60000);
+
+  const lignes = [];
+  let alertes = 0;
+  for (const [nom, r] of resultats) {
+    if (r.ok) {
+      console.log(`✅ ${nom} — ${r.detail}`);
+      lignes.push(`- 🟢 **${nom}** — ${r.detail}`);
+      continue;
+    }
+    if (r.options.facultatif) {
+      console.log(`⚠️ ${nom} (facultatif)\n   ${r.message}`);
+      lignes.push(`- ⚪ **${nom}** — injoignable depuis GitHub (facultatif, rien à faire)`);
+      continue;
+    }
+    alertes++;
+    if (r.passager) {
+      const texte = `${nom} ne répond pas depuis ${dureeMin} minutes (panne de leur côté, probablement passagère). Rien à faire : on revérifie lundi prochain. Si ça dure 2 lundis de suite, dis-le à Claude. Détail : ${r.message}`;
+      console.log(`🟡 ${texte}`);
+      annotation('warning', '🟡 Panne passagère probable', texte);
+      lignes.push(`- 🟡 **${nom}** — ne répond pas depuis ${dureeMin} min.\n  **Que dois-je faire ?** Rien : c'est en panne de leur côté. Si ça dure 2 lundis de suite, dis-le à Claude.\n  <sub>${r.message}</sub>`);
+    } else {
+      const texte = `${nom} a changé. Fonction touchée : ${r.fonction}. À faire : demande à Claude de regarder (l'app continue de marcher avec les données qu'elle a déjà). Détail : ${r.message}`;
+      console.log(`🔴 ${texte}`);
+      annotation('error', '🔴 Une source a changé', texte);
+      lignes.push(`- 🔴 **${nom}** — a changé.\n  **Fonction touchée :** ${r.fonction}.\n  **Que dois-je faire ?** Demande à Claude de regarder.\n  <sub>${r.message}</sub>`);
     }
   }
-  console.log(echecs.length ? `\n❌ ${echecs.length} source(s) en panne ou modifiée(s) : ${echecs.join(' · ')}` : '\n✅ Les sources essentielles répondent normalement');
+  console.log(alertes ? `\n${alertes} source(s) à surveiller` : '\n✅ Les sources essentielles répondent normalement');
+
   // Résumé affiché sur la page du lancement dans GitHub Actions
-  if (avertissements.length) console.log(`⚠️ Source(s) facultative(s) injoignable(s) depuis GitHub : ${avertissements.join(' · ')}`);
   if (process.env.GITHUB_STEP_SUMMARY) {
-    require('fs').appendFileSync(process.env.GITHUB_STEP_SUMMARY, (echecs.length
-      ? `## ❌ ${echecs.length} source(s) à vérifier\n\n${echecs.map(n => '- ' + n).join('\n')}\n`
-      : '## ✅ Les sources essentielles répondent normalement\n')
-      + (avertissements.length ? `\n⚠️ Facultatif, injoignable depuis GitHub : ${avertissements.join(' · ')}\n` : ''));
+    require('fs').appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+      (alertes ? `## ${alertes} source(s) à surveiller\n\n` : '## 🟢 Les sources essentielles répondent normalement\n\n')
+      + lignes.join('\n') + '\n\n'
+      + '🟢 tout va bien · 🟡 panne passagère, rien à faire · 🔴 changement, à signaler à Claude · ⚪ facultatif\n');
   }
-  process.exit(echecs.length ? 1 : 0);
+  process.exit(alertes ? 1 : 0);
 })();
