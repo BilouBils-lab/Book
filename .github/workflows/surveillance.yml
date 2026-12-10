@@ -1,6 +1,8 @@
 # Surveillance des sources externes : chaque lundi matin, GitHub interroge les vrais services
 # (Manga Insight, BnF, Gemini via le Worker ; AniList, Jikan en direct) et vérifie leurs réponses.
-# En cas d'échec, GitHub envoie un e-mail : une source a changé ou est en panne (détail dans l'onglet Actions).
+# Une source en panne est réessayée pendant 30 minutes avant d'alerter. En cas d'échec, GitHub envoie un e-mail
+# dont la ligne 🟡 (panne passagère, rien à faire) ou 🔴 (changement, à signaler à Claude) dit quoi faire.
+# Guide complet : README, « Que faire quand je reçois un e-mail de GitHub ? ».
 name: Surveillance des sources
 
 on:
@@ -11,7 +13,7 @@ on:
 jobs:
   sources:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 45 # jusqu'à 30 minutes de nouveaux essais si une source est en panne
     steps:
       - name: Récupérer le code
         uses: actions/checkout@v7

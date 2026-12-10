@@ -149,7 +149,18 @@ Des tests de bout en bout (Playwright) ouvrent l'app dans un vrai navigateur, av
 
 ## Surveillance des sources
 
-Chaque lundi, le workflow **Surveillance des sources** (`tests/surveillance.js`) interroge les vrais services — Manga Insight, BnF et Gemini à travers le Worker, AniList et Jikan en direct — et vérifie que leurs réponses ont toujours la forme attendue. Manga Insight étant mis à jour à la main, l'alerte « données anciennes » n'arrive qu'après 90 jours ; une autre alerte prévient si le Worker sert sa copie de secours (site injoignable). En cas d'échec, GitHub envoie un e-mail ; le détail (quelle source, quelle fonction de l'app est touchée) est dans l'onglet **Actions**. Lancement à la main : **Actions → Surveillance des sources → Run workflow**.
+Chaque lundi, le workflow **Surveillance des sources** (`tests/surveillance.js`) interroge les vrais services — Manga Insight, BnF et Gemini à travers le Worker, AniList et Jikan en direct — et vérifie que leurs réponses ont toujours la forme attendue. Manga Insight étant mis à jour à la main, l'alerte « données anciennes » n'arrive qu'après 90 jours ; une autre alerte prévient si le Worker sert sa copie de secours (site injoignable). Une source qui ne répond pas est réessayée pendant 30 minutes (toutes les 10 minutes) : si elle revient, tout reste vert et aucun e-mail ne part. Sinon GitHub envoie un e-mail ; la page du lancement (onglet **Actions**) reprend chaque source avec une pastille et la phrase « Que dois-je faire ? ». Lancement à la main : **Actions → Surveillance des sources → Run workflow**.
+
+### Que faire quand je reçois un e-mail de GitHub ?
+
+Le titre de l'e-mail est toujours en anglais (imposé par GitHub) ; c'est la ligne d'explication en dessous qui compte.
+
+| Ce que dit l'e-mail | Ce que ça veut dire | Que faire |
+|---|---|---|
+| **Run failed at startup** | GitHub n'a pas réussi à lancer la vérification (souci de leur côté) : rien n'a été testé. | Rien. Ton app n'est pas concernée ; la vérification repart lundi prochain. |
+| 🟡 **Panne passagère probable** | Un site (BnF, AniList, Manga Insight…) ne répond plus depuis 30 minutes. | Rien. Si le même e-mail revient 2 lundis de suite, le dire à Claude. |
+| 🔴 **Une source a changé** | Un site a modifié ses données, ou un modèle d'IA a été retiré. L'e-mail dit quelle fonction de l'app est touchée. | Le dire à Claude. L'app continue de marcher avec ce qu'elle a déjà. |
+| **Tests** ou **Déployer le Worker** en échec | Une modification du code (une PR) a cassé quelque chose. | Le dire à Claude, s'il ne l'a pas déjà vu. |
 
 ## En cas de problème
 
