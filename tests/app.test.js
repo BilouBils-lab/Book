@@ -1382,11 +1382,14 @@ test('Suite qui continue la numérotation : Solo Leveling 1–19 puis Ragnarok 2
   lignes.push(['Solo Leveling - Collector Vol.20', 2026, 3, 'Kbooks', '9782382889990']);
   for (const [v, mois] of [[20, 4], [21, 7], [22, 11]]) lignes.push([`Solo Leveling Ragnarok Vol.${v}`, 2026, mois, 'Kbooks', '97823828845' + v]);
   await avecSortiesEnPlus(page, lignes);
-  await page.evaluate(() => { bibliotheque = [{ titre: 'Solo Leveling', editeur: 'Kbooks', tomes: Array.from({ length: 21 }, (_, i) => ({ numero: i + 1, possede: true, lu: i < 19 })) }]; majMangaInsightAuDemarrage(); });
+  // Statut « Terminée » venu d'AniList, qui ne parle que de la première partie
+  await page.evaluate(() => { bibliotheque = [{ titre: 'Solo Leveling', editeur: 'Kbooks', statut: 'Terminée', tomes: Array.from({ length: 21 }, (_, i) => ({ numero: i + 1, possede: true, lu: i < 19 })) }]; majMangaInsightAuDemarrage(); });
   await page.waitForFunction(() => bibliotheque[0].parution);
   egal(await page.evaluate(() => [bibliotheque[0].tomesParus, bibliotheque[0].parution.parties, bibliotheque[0].parution.noms]),
     [22, [{ nom: 'Solo Leveling', debut: 1, fin: 19 }, { nom: 'Ragnarok', debut: 20, fin: 22 }], ['Solo Leveling', 'Solo Leveling Ragnarok']],
     'Ragnarok reconnu comme la suite (pas le collector) : 22 tomes en deux parties');
+  egal(await page.evaluate(() => [bibliotheque[0].statut, !!prochaineSortie(bibliotheque[0])]), ['En cours', true],
+    'suite encore publiée : la série repasse « En cours », prochaine sortie estimée (plus de « Complète »)');
   await page.evaluate(() => ouvrirModalSerie(0));
   const parties = await page.$$eval('#modal-volumes-grid .tranche-nom', l => l.map(x => x.textContent));
   egal(parties, ['Solo Leveling1–19', 'Ragnarok20–22'], 'la fiche montre les deux parties');

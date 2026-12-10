@@ -361,12 +361,14 @@ function nomDeSuite(nom, nomPrincipal) {
   return nom.slice(nomPrincipal.length).replace(/^[\s\-–:.,]+/, '').trim() || nom;
 }
 
+const SUITE_ACTIVE_MOIS = 12; // une suite avec un tome paru dans l'année est « en cours »
+
 // Met à jour une série avec Manga Insight. Renvoie true si quelque chose a changé.
 function appliquerMangaInsight(serie) {
   if (serie.tomesParusSource === 'manuel') return false; // nombre de tomes saisi à la main : on n'y touche pas
   const mi = infosMangaInsight(serie);
   if (!mi) return false;
-  const avant = JSON.stringify([serie.tomesParus, serie.editeur, serie.parution, serie.tomes]);
+  const avant = JSON.stringify([serie.tomesParus, serie.editeur, serie.statut, serie.parution, serie.tomes]);
   const avantNouveaute = serie.tomesParusSource === 'Manga Insight' && serie.parution ? { nom: serie.parution.nom, tomesParus: serie.tomesParus } : null;
   noterNouveaute(serie, avantNouveaute, mi);
   serie.tomesParus = mi.tomesParus;
@@ -379,13 +381,16 @@ function appliquerMangaInsight(serie) {
     const editeurMI = editeurFrancais(mi.editeur) || mi.editeur;
     if (normaliserRecherche(editeurFrancais(serie.editeur) || serie.editeur) !== normaliserRecherche(editeurMI)) serie.editeur = editeurMI;
   }
+  // Suite qui continue la numérotation et paraît encore (Solo Leveling → Ragnarok) : la série n'est pas terminée,
+  // même si AniList, qui ne parle que de la première partie, dit « Terminée »
+  if (serie.statut === 'Terminée' && mi.parties && mi.parties.length > 1 && moisActuel() - mi.dernier.k <= SUITE_ACTIVE_MOIS) serie.statut = 'En cours';
   // ISBN déduits de l'édition supposée : marqués « auto » pour ne pas les confondre avec des tomes scannés
   for (const tome of serie.tomes) {
     const isbn = mi.isbnParTome[tome.numero];
     if (tome.possede && !tome.isbn && isbn) { tome.isbn = isbn; tome.isbnAuto = true; }
     else if (tome.isbn && tome.isbnAuto === undefined && tome.isbn === isbn) tome.isbnAuto = true; // anciennes données
   }
-  return JSON.stringify([serie.tomesParus, serie.editeur, serie.parution, serie.tomes]) !== avant;
+  return JSON.stringify([serie.tomesParus, serie.editeur, serie.statut, serie.parution, serie.tomes]) !== avant;
 }
 
 const MOIS_COURTS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
