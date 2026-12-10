@@ -353,6 +353,11 @@ function groupePile(serie) {
 function rendrePileALire() {
   const container = document.getElementById('view-pal');
   container.innerHTML = '';
+  const boutonStats = document.createElement('button');
+  boutonStats.className = 'bouton-stats';
+  boutonStats.textContent = '📊 Ta lecture';
+  boutonStats.onclick = () => ouvrirStatistiques();
+  container.appendChild(boutonStats);
   const groupes = { enCours: [], effort: [], aCommencer: [], attente: [] };
   bibliotheque.forEach((serie, sIndex) => {
     const groupe = groupePile(serie);
@@ -363,7 +368,7 @@ function rendrePileALire() {
   });
 
   if (!groupes.enCours.length && !groupes.effort.length && !groupes.aCommencer.length && !groupes.attente.length) {
-    container.innerHTML = `<div class="empty-state">Pile à lire vide : tu es à jour ! 🎉<br>Il est peut-être temps de passer en librairie…</div>`;
+    container.insertAdjacentHTML('beforeend', `<div class="empty-state">Pile à lire vide : tu es à jour ! 🎉<br>Il est peut-être temps de passer en librairie…</div>`);
     return;
   }
 

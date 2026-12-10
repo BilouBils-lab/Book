@@ -400,6 +400,41 @@ test('Pile à lire : en cours, encore un effort, à commencer', async ({ navigat
   await fermer();
 });
 
+test('Statistiques de lecture : rythme, lus par semaine, bilan lus / achetés, séries du moment', async ({ navigateur, base }) => {
+  const { page, erreurs, fermer } = await ouvrirApp(navigateur, base);
+  const le = (jour) => new Date(jour + 'T12:00:00').getTime();
+  const kagurabachi = tomes(10, 3).map((t, i) => (i < 3 ? { ...t, luLe: le('2026-10-06') } : t));
+  const aoAshi = tomes(36, 30).map((t, i) => (i === 27 ? { ...t, luLe: le('2026-09-22') } : i >= 28 && i < 30 ? { ...t, luLe: le('2026-09-30') } : t));
+  await definirBibliotheque(page, [{ titre: 'Kagurabachi', tomes: kagurabachi }, { titre: 'Ao Ashi', tomes: aoAshi }]);
+  // État de la pile noté trois semaines plus tôt : 40 possédés, 30 lus
+  await page.evaluate(() => dbSet('historique-pile', { '2026-09-21': { possedes: 40, lus: 30 } }));
+  await page.evaluate(() => changerOnglet('pal'));
+  await page.click('#view-pal .bouton-stats');
+  await page.waitForSelector('#stats-modal.active');
+  const tuiles = await page.$$eval('#stats-contenu .stats-tuiles .fiche-tuile', t => t.map(x => x.textContent));
+  // 6 tomes lus datés en 16 jours → ≈ 11 par mois ; 13 à lire → 2 mois
+  egal(tuiles, ['13à lire', '≈ 11lus / mois', '≈ 2mois pour rattraper'], 'tuiles : pile, rythme, temps pour rattraper');
+  egal(await page.$$eval('.stats-colonne', c => c.map(x => x.querySelector('.stats-libelle').textContent + ':' + x.querySelector('.stats-nombre').textContent)),
+    ['21 sept.:1', '28:2', '5 oct.:3'], 'une barre par semaine depuis la première lecture datée');
+  const textes = await page.$$eval('#stats-contenu .stats-section', s => s.map(x => x.textContent));
+  verifier(textes[1].includes('Depuis le 21 sept. : tu achètes plus que tu ne lis') && textes[1].includes('+6achetés') && textes[1].includes('+3lus') && textes[1].includes('+3sur la pile'), 'bilan lus / achetés : ' + textes[1]);
+  egal(await page.$$eval('.stats-serie', b => b.map(x => x.textContent)), ['Ao Ashi · 3 tomes lus', 'Kagurabachi · 3 tomes lus'], 'séries du moment');
+  verifier(!(await page.textContent('#stats-modal')).toLowerCase().includes('objectif'), 'pas d’objectif');
+  egal(await page.evaluate(async () => (await dbGet('historique-pile'))['2026-10-05']), { possedes: 46, lus: 33 }, 'état de la semaine noté');
+  // Toucher une série ouvre sa fiche
+  await page.click('.stats-serie >> text=Kagurabachi');
+  egal(await page.evaluate(() => [document.getElementById('stats-modal').classList.contains('active'), document.getElementById('detail-modal').classList.contains('active')]), [false, true], 'la fiche remplace les statistiques');
+
+  // Pas encore d'historique : le bilan est annoncé pour la semaine suivante
+  await page.evaluate(async () => { fermerModal(); await dbSet('historique-pile', {}); await ouvrirStatistiques(); });
+  verifier((await page.textContent('#stats-contenu')).includes('Le bilan commencera la semaine prochaine'), 'bilan pas encore disponible');
+  // Aucun tome lu daté
+  await page.evaluate(async () => { fermerStatistiques(); bibliotheque.forEach(s => s.tomes.forEach(t => delete t.luLe)); await ouvrirStatistiques(); });
+  verifier((await page.textContent('#stats-contenu')).includes('Marque des tomes comme lus'), 'message sans lecture datée');
+  egal(erreurs, [], 'erreurs JavaScript');
+  await fermer();
+});
+
 test('Pile à lire : « En attente » quand le tome suivant manque (achats d’occasion)', async ({ navigateur, base }) => {
   const { page, erreurs, fermer } = await ouvrirApp(navigateur, base);
   const ac = tomes(8, 7).concat([12, 13, 14, 19].map(numero => ({ numero, possede: true, lu: false })));
@@ -1026,6 +1061,7 @@ test('Accessibilité : aucun problème détecté sur les écrans principaux (th�
       ['menu de la fiche', () => { ouvrirMenuSerie(); }],
       ['paramètres', () => { fermerToutesLesFenetres(); ouvrirParametres(); document.querySelector('.settings-avance').open = true; }],
       ['quoi de neuf', () => { fermerToutesLesFenetres(); ouvrirNouveautes(); }],
+      ['statistiques de lecture', async () => { fermerToutesLesFenetres(); bibliotheque[0].tomes[0].luLe = Date.now(); await ouvrirStatistiques(); }],
       ['inventaire', () => { fermerToutesLesFenetres(); ouvrirInventaire(); }],
       ['ajout d’une série', () => { fermerToutesLesFenetres(); ajouterManuel(); const c = document.getElementById('form-serie-titre'); c.value = 'kagura'; c.oninput(); }],
       ['scanner', () => { fermerToutesLesFenetres(); serieAVerifier = null; quitterModeRafale(); document.getElementById('scanner-modal').classList.add('active'); }],
