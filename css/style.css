@@ -32,6 +32,8 @@
   --halo-jaune: rgba(255, 214, 10, 0.55);
   --halo-rouge: rgba(192, 57, 43, 0.26);
   --halo-bleu: rgba(46, 134, 193, 0.28);
+  --camera-texte: #ffffff; /* boutons posés sur l'image de la caméra */
+  --camera-actif: #ffd60a;
   --entete-voile: rgba(246, 241, 231, 0.6);
   --barre-etat: #26231e;
   --voile: rgba(38, 35, 30, 0.22);
@@ -75,6 +77,8 @@
   --halo-jaune: rgba(233, 189, 76, 0.32);
   --halo-rouge: rgba(192, 57, 43, 0.28);
   --halo-bleu: rgba(46, 134, 193, 0.3);
+  --camera-texte: #ffffff; /* boutons posés sur l'image de la caméra */
+  --camera-actif: #ffd60a;
   --entete-voile: rgba(28, 26, 23, 0.6);
   --barre-etat: rgba(28, 26, 23, 0.94);
   --voile: rgba(0, 0, 0, 0.35);
@@ -117,6 +121,8 @@
   --halo-jaune: rgba(233, 189, 76, 0.32);
   --halo-rouge: rgba(192, 57, 43, 0.28);
   --halo-bleu: rgba(46, 134, 193, 0.3);
+  --camera-texte: #ffffff; /* boutons posés sur l'image de la caméra */
+  --camera-actif: #ffd60a;
   --entete-voile: rgba(28, 26, 23, 0.6);
   --barre-etat: rgba(28, 26, 23, 0.94);
   --voile: rgba(0, 0, 0, 0.35);
@@ -1173,3 +1179,12 @@ select.filtre { appearance: none; -webkit-appearance: none; max-width: 170px; te
 .bouton-maj[hidden] { display: none; }
 @keyframes maj-arrivee { from { transform: translate(-50%, -20px); opacity: 0; } to { transform: translateX(-50%); opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .bouton-maj { animation: none; } }
+
+/* Réglages posés sur l'image de la caméra : lampe (à gauche), zoom (à droite) */
+.scanner-reglage { position: absolute; bottom: 8px; display: flex; gap: 4px; padding: 4px; border: none; border-radius: 999px; background: rgba(0, 0, 0, 0.55); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+.scanner-reglage[hidden] { display: none; }
+.scanner-lampe { left: 8px; min-width: 40px; height: 40px; justify-content: center; align-items: center; font-size: 18px; cursor: pointer; }
+.scanner-lampe[aria-pressed="true"] { background: var(--camera-actif); }
+.scanner-zoom { right: 8px; }
+.scanner-zoom button { min-width: 40px; height: 32px; padding: 0 10px; border: none; border-radius: 999px; background: transparent; color: var(--camera-texte); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.scanner-zoom button[aria-pressed="true"] { background: var(--camera-actif); color: #000; }

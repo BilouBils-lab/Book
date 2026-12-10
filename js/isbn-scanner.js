@@ -312,8 +312,83 @@ function relancerConseilScan() {
   clearTimeout(minuteurConseilScan);
   minuteurConseilScan = setTimeout(() => {
     if (scanTermine || !lecteurCodeBarres) return;
-    statutScanner('💡 Rien de lu ? Rapproche le téléphone : le code-barres doit remplir le cadre vert. Évite les reflets.');
+    // De trop près, l'image est floue (l'objectif ne fait pas le point) : avec le zoom, on peut reculer
+    statutScanner(document.getElementById('scanner-zoom').hidden
+      ? '💡 Rien de lu ? Rapproche le téléphone : le code-barres doit remplir le cadre vert. Évite les reflets.'
+      : '💡 Rien de lu ? Si l’image est floue, recule un peu et zoome : le code-barres doit remplir le cadre vert. Évite les reflets.');
   }, DELAI_CONSEIL_SCAN_MS);
+}
+
+// --- Caméra : le bon objectif, une image nette, zoom et lampe ---
+// Sur les iPhone à plusieurs objectifs, la caméra « double » ou « triple » passe d'elle-même en macro de près,
+// comme l'appareil photo d'Apple ; l'objectif seul, lui, ne fait pas le point à moins de 15-20 cm.
+const ZOOMS_SCAN = [1, 2, 3];
+const CAMERA_MULTI = /triple|double|dual|multi/i;
+const CAMERA_AVANT = /front|avant|facetime|user/i;
+
+function meilleureCamera(appareils) {
+  const arriere = appareils.filter(a => a.kind === 'videoinput' && a.label && !CAMERA_AVANT.test(a.label));
+  return (arriere.find(a => CAMERA_MULTI.test(a.label)) || null);
+}
+
+function contraintesCamera(deviceId) {
+  const video = { width: { ideal: 1920 }, height: { ideal: 1080 } };
+  if (deviceId) video.deviceId = { exact: deviceId };
+  else video.facingMode = { ideal: 'environment' };
+  return { video };
+}
+
+function pisteCamera() {
+  const flux = document.getElementById('scanner-video').srcObject;
+  return flux && flux.getVideoTracks ? flux.getVideoTracks()[0] || null : null;
+}
+
+// Boutons de zoom et de lampe : seulement ce que la caméra accepte vraiment
+function preparerReglagesCamera(piste) {
+  const zoneZoom = document.getElementById('scanner-zoom');
+  const lampe = document.getElementById('scanner-lampe');
+  const capacites = piste && piste.getCapabilities ? piste.getCapabilities() : {};
+  const zooms = capacites.zoom ? ZOOMS_SCAN.filter(z => z >= capacites.zoom.min && z <= capacites.zoom.max) : [];
+  zoneZoom.innerHTML = '';
+  zoneZoom.hidden = zooms.length < 2;
+  if (!zoneZoom.hidden) {
+    let prefere = 2;
+    try { prefere = Number(localStorage.getItem('zoom_scan')) || 2; } catch { /* stockage indisponible */ }
+    const choisir = (z) => {
+      piste.applyConstraints({ advanced: [{ zoom: z }] }).catch(() => {});
+      for (const b of zoneZoom.children) b.setAttribute('aria-pressed', String(Number(b.dataset.zoom) === z));
+      try { localStorage.setItem('zoom_scan', String(z)); } catch { /* stockage indisponible */ }
+    };
+    for (const z of zooms) {
+      const bouton = document.createElement('button');
+      bouton.dataset.zoom = z;
+      bouton.textContent = z + '×';
+      bouton.setAttribute('aria-label', 'Zoom ' + z + ' fois');
+      bouton.onclick = () => choisir(z);
+      zoneZoom.appendChild(bouton);
+    }
+    choisir(zooms.includes(prefere) ? prefere : zooms[Math.min(1, zooms.length - 1)]);
+  }
+  lampe.hidden = !capacites.torch;
+  lampe.setAttribute('aria-pressed', 'false');
+  lampe.onclick = () => {
+    const allumee = lampe.getAttribute('aria-pressed') !== 'true';
+    piste.applyConstraints({ advanced: [{ torch: allumee }] }).then(() => lampe.setAttribute('aria-pressed', String(allumee))).catch(() => {});
+  };
+}
+
+function cacherReglagesCamera() {
+  document.getElementById('scanner-zoom').hidden = true;
+  document.getElementById('scanner-lampe').hidden = true;
+}
+
+async function demarrerLecture(ZXing, deviceId) {
+  lecteurCodeBarres = creerLecteur(ZXing);
+  await lecteurCodeBarres.decodeFromConstraints(
+    contraintesCamera(deviceId),
+    document.getElementById('scanner-video'),
+    (resultat) => { if (resultat) codeBarresLu(resultat.getText()); }
+  );
 }
 
 async function ouvrirScanner() {
@@ -324,12 +399,28 @@ async function ouvrirScanner() {
   try {
     const ZXing = await chargerZxing();
     if (scanTermine) return;
-    lecteurCodeBarres = creerLecteur(ZXing);
-    await lecteurCodeBarres.decodeFromConstraints(
-      { video: { facingMode: 'environment' } },
-      document.getElementById('scanner-video'),
-      (resultat) => { if (resultat) codeBarresLu(resultat.getText()); }
-    );
+    let camera = null;
+    try { camera = localStorage.getItem('camera_scan'); } catch { /* stockage indisponible */ }
+    try {
+      await demarrerLecture(ZXing, camera);
+    } catch (e) {
+      if (!camera) throw e;
+      try { localStorage.removeItem('camera_scan'); } catch { /* stockage indisponible */ }
+      camera = null;
+      await demarrerLecture(ZXing, null); // caméra retenue disparue : la caméra arrière par défaut
+    }
+    // Première fois : les noms des caméras ne sont connus qu'une fois l'accès autorisé ; la caméra
+    // multi-objectifs, si elle existe, est retenue et la lecture relancée avec elle
+    if (!camera && !scanTermine && navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
+      const meilleure = meilleureCamera(await navigator.mediaDevices.enumerateDevices());
+      const actuelle = pisteCamera();
+      if (meilleure && !scanTermine && !(actuelle && actuelle.getSettings && actuelle.getSettings().deviceId === meilleure.deviceId)) {
+        try { localStorage.setItem('camera_scan', meilleure.deviceId); } catch { /* stockage indisponible */ }
+        lecteurCodeBarres.reset();
+        await demarrerLecture(ZXing, meilleure.deviceId);
+      }
+    }
+    if (!scanTermine) preparerReglagesCamera(pisteCamera());
     if (!scanTermine) {
       statutScanner(modeRafale ? texteRafale() : 'Vise le code-barres au dos du livre');
       relancerConseilScan();
@@ -344,6 +435,7 @@ async function ouvrirScanner() {
 
 function arreterCamera() {
   clearTimeout(minuteurConseilScan);
+  cacherReglagesCamera();
   if (lecteurCodeBarres) { lecteurCodeBarres.reset(); lecteurCodeBarres = null; }
 }
 
