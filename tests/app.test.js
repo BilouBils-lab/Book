@@ -1117,6 +1117,7 @@ test('Accessibilité : aucun problème détecté sur les écrans principaux (th�
       ['ajout d’une série', () => { fermerToutesLesFenetres(); ajouterManuel(); const c = document.getElementById('form-serie-titre'); c.value = 'kagura'; c.oninput(); }],
       ['scanner', () => { fermerToutesLesFenetres(); serieAVerifier = null; quitterModeRafale(); document.getElementById('scanner-modal').classList.add('active'); }],
       ['vérification en magasin', () => { passerEnModeMagasin(); afficherVerdict(verdictMagasin({ etat: 'ajout', titre: 'One Piece', tome: 111 })); }],
+      ['découverte d’une série', async () => { fermerToutesLesFenetres(); await ouvrirDecouverte({ titre: 'Kagurabachi', tome: 3, editeur: 'Kana' }, () => {}); }],
       ['scan en rafale', () => { quitterModeRafale(); passerEnModeRafale(); rafale = [{ isbn: '1', etat: 'ajout', titre: 'One Piece', tome: 111, coche: true }, { isbn: '2', etat: 'inconnu', message: 'livre introuvable' }]; afficherListeRafale(); }],
       ['résumé de la rafale', () => { document.getElementById('scanner-modal').classList.remove('active'); ouvrirResumeRafale(); }],
       ['question', () => { fermerToutesLesFenetres(); choisirAction('Quelle édition ?', [{ libelle: 'Standard', valeur: 's', principal: true }]); }]
@@ -1458,6 +1459,90 @@ test('Vérifier en magasin : déjà possédé, manquant, nouvelle série, autre 
   await page.click('#scanner-modal .scanner-entete .icone-btn');
   verifier(!(await page.evaluate(() => document.getElementById('scanner-modal').classList.contains('active'))), 'écran fermé');
   egal(await page.$eval('#verdict-magasin', z => z.innerHTML), '', 'verdict effacé pour la prochaine fois');
+  egal(erreurs, [], 'erreurs JavaScript');
+  await fermer();
+});
+
+test('Découvrir une série scannée en librairie : tomes en France, résumé, « Pour toi ? », puis ajout', async ({ navigateur, base }) => {
+  let demandesIA = 0;
+  const { page, erreurs, fermer } = await ouvrirApp(navigateur, base, {
+    worker: (req) => {
+      if (req.url().includes('/isbn')) return { body: { trouve: false } };
+      if (req.url().includes('/infos')) { demandesIA++; return { body: { auteur: 'Takeru Hokazono', genre: 'Shōnen', editeur: 'Kana', titre_original: 'Kagurabachi', resume: 'Chihiro, fils d’un forgeron de sabres, cherche à venger son père.' } }; }
+      return null;
+    },
+    anilist: () => ({ body: { data: { Page: { media: [{ id: 1, title: { romaji: 'Kagurabachi' }, synonyms: [], genres: ['Action', 'Supernatural'], tags: [{ name: 'Shounen', category: 'Demographic' }],
+      status: 'RELEASING', volumes: 12, popularity: 1, coverImage: { large: 'https://img/kagura.jpg' }, staff: { edges: [{ role: 'Story & Art', node: { name: { full: 'Takeru Hokazono' } } }] } }] } } } })
+  });
+  await avecMangaInsight(page, [
+    { titre: 'One Piece', editeur: 'Glénat', tomes: tomes(3) },
+    { titre: 'Sakamoto Days', genre: 'Shounen, Action, Comédie', tomes: tomes(5, 2) },
+    { titre: 'Jujutsu Kaisen', genre: 'Shounen, Action, Surnaturel', tomes: tomes(4, 1) }
+  ]);
+  const avant = await page.evaluate(() => JSON.stringify(bibliotheque));
+  await page.evaluate(() => { serieAVerifier = null; scanTermine = false; quitterModeRafale(); document.getElementById('scanner-modal').classList.add('active'); });
+  await page.click('#scanner-magasin');
+  await page.evaluate(() => codeBarresLu('9782505133797'));
+  await page.click('#verdict-magasin .verdict-action');
+  await page.waitForSelector('#decouverte-modal.active');
+  await page.waitForFunction(() => document.querySelector('#decouverte-contenu .decouverte-histoire').textContent.startsWith('Chihiro'));
+  const fiche = await page.$eval('#decouverte-contenu', z => ({
+    titre: z.querySelector('.fiche-titre').textContent,
+    pastilles: [...z.querySelectorAll('.pastille')].map(p => p.textContent),
+    tuiles: [...z.querySelectorAll('.fiche-tuile')].map(t => t.textContent),
+    parution: z.querySelector('.decouverte-parution').textContent,
+    pourToi: z.querySelector('.decouverte-pour-toi').textContent,
+    infos: [...z.querySelectorAll('dt')].map(dt => dt.textContent + ' : ' + dt.nextElementSibling.textContent),
+    bouton: z.querySelector('#decouverte-ajouter').textContent
+  }));
+  egal([fiche.titre, fiche.pastilles, fiche.tuiles], ['Kagurabachi', ['En cours', 'Kana'], ['10tomes en France', '0chez toi']], 'titre, statut, éditeur, tomes parus en France');
+  verifier(/^(Prochain : tome 11, attendu vers .*|Dernier tome paru en France : tome 10 .*)$/.test(fiche.parution), 'prochaine sortie : ' + fiche.parution);
+  egal(fiche.pourToi, '✨ Pour toi ? Action et Surnaturel, comme « Jujutsu Kaisen » que tu lis.', 'rapprochement avec une série lue (deux genres communs, pas « Action » seul)');
+  egal(fiche.infos, ['Auteurs : Takeru Hokazono', 'Genres : Shounen, Action, Surnaturel', 'Au Japon : En cours, 12 tomes'], 'auteurs, genres, statut au Japon');
+  egal(fiche.bouton, '➕ Ajouter avec le tome 3', 'bouton d’ajout');
+  egal(demandesIA, 1, 'résumé demandé une fois à l’IA');
+  egal(await page.evaluate(() => JSON.stringify(bibliotheque)), avant, 'rien d’enregistré en découvrant');
+
+  // Fermer : retour au scanner, toujours rien d'enregistré
+  await page.click('#decouverte-contenu .btn-secondary');
+  egal(await page.evaluate(() => [document.getElementById('decouverte-modal').classList.contains('active'), document.getElementById('scanner-modal').classList.contains('active')]), [false, true], 'retour au scanner');
+
+  // Ajouter : la série entre dans la collection avec le tome 3, ses infos déjà trouvées
+  await page.click('#verdict-magasin .verdict-action');
+  await page.waitForFunction(() => document.querySelector('#decouverte-contenu .decouverte-histoire')?.textContent.startsWith('Chihiro'));
+  await page.click('#decouverte-ajouter');
+  await page.waitForSelector('#form-serie-modal.active');
+  egal(await page.inputValue('#form-serie-tome'), '3', 'tome proposé');
+  await page.click('#form-serie-ok');
+  await page.waitForSelector('#confirm-modal.active');
+  await page.click('#confirm-cancel'); // seulement le tome 3
+  await page.waitForFunction(() => bibliotheque.some(s => s.titre === 'Kagurabachi'));
+  egal(await page.evaluate(() => { const s = bibliotheque.find(x => x.titre === 'Kagurabachi'); return [s.tomes.filter(t => t.possede).map(t => [t.numero, t.isbn]), s.auteur, s.genre, s.couverture, s.tomesParus]; }),
+    [[[3, '9782505133797']], 'Takeru Hokazono', 'Shounen, Action, Surnaturel', 'https://img/kagura.jpg', 10], 'série ajoutée avec ses infos');
+  egal(await page.evaluate(() => document.getElementById('scanner-modal').classList.contains('active')), false, 'scanner fermé après l’ajout');
+  egal(erreurs, [], 'erreurs JavaScript');
+  await fermer();
+});
+
+test('Découvrir une série depuis la recherche par ISBN (mode Ajouter), sans réseau pour le résumé', async ({ navigateur, base }) => {
+  const { page, erreurs, fermer } = await ouvrirApp(navigateur, base, {
+    worker: (req) => req.url().includes('/isbn') ? { body: { trouve: true, titre: 'Kagurabachi. 3', auteurs: [], editeur: 'Kana' } } : null
+  });
+  await avecMangaInsight(page, [{ titre: 'One Piece', editeur: 'Glénat', tomes: tomes(3) }]);
+  await page.evaluate(() => afficherLivreIsbn('9782505133797'));
+  await page.waitForSelector('#isbn-modal.active');
+  verifier(await page.isVisible('#isbn-decouvrir'), 'bouton « Découvrir la série » pour une série absente');
+  await page.context().setOffline(true);
+  await page.click('#isbn-decouvrir');
+  await page.waitForSelector('#decouverte-modal.active');
+  egal(await page.$eval('#decouverte-contenu', z => [z.querySelector('.fiche-tuile b').textContent, z.querySelector('.decouverte-histoire').textContent]),
+    ['10', 'Résumé, auteurs et genres : il faut Internet.'], 'sans réseau : tomes parus quand même (Manga Insight gardé sur le téléphone)');
+  await page.context().setOffline(false);
+  await page.click('#decouverte-contenu .icone-btn');
+  // Série déjà dans la collection : pas de bouton
+  await page.evaluate(() => afficherLivreIsbn('9782344062814'));
+  await page.waitForFunction(() => document.getElementById('isbn-resultat').textContent.includes('One Piece'));
+  egal(await page.isVisible('#isbn-decouvrir'), false, 'pas de découverte pour une série déjà là');
   egal(erreurs, [], 'erreurs JavaScript');
   await fermer();
 });
@@ -1951,7 +2036,7 @@ test('Worker : IA Gemini, Manga Insight, BnF en erreur, CORS et requêtes invali
     repondre = (url) => url.includes('gemini-flash-latest:') ? new Response('{"error":{"message":"surchargé"}}', { status: 503 })
       : gemini('```json\n{"auteur":"Masashi Kishimoto","genre":"Shōnen","editeur":"Kana","titre_original":"Naruto"}\n```');
     rep = await appel('/infos', { method: 'POST', body: JSON.stringify({ titre: 'Naruto' }) });
-    egal([rep.status, await rep.json()], [200, { auteur: 'Masashi Kishimoto', genre: 'Shōnen', editeur: 'Kana', titre_original: 'Naruto' }], 'infos lues malgré le premier modèle en panne');
+    egal([rep.status, await rep.json()], [200, { auteur: 'Masashi Kishimoto', genre: 'Shōnen', editeur: 'Kana', titre_original: 'Naruto', resume: null }], 'infos lues malgré le premier modèle en panne');
     egal(modeleAppele(), ['gemini-flash-latest', 'gemini-flash-lite-latest'], 'modèle de secours essayé');
     egal(appels[0].init.headers['x-goog-api-key'], 'cle-gemini', 'clé Gemini envoyée dans un en-tête (pas dans l’adresse)');
     verifier(!appels[0].url.includes('cle-gemini'), 'clé absente de l’adresse');

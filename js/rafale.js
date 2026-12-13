@@ -148,7 +148,7 @@ async function identifierPourRafale(isbn) {
     return { etat: 'inconnu', titre: `${titre} · tome ${analyse.tome}`, autreEdition: { livre: analyse.edition, serie: autre.titre },
       message: `édition ${analyse.edition || 'standard'}, ta série « ${autre.titre} » est en édition ${editionDuTitre(autre.titre) || 'standard'} : ajoute-le seul avec 📷 Scanner` };
   }
-  return { etat: 'nouvelle', titre, tome: analyse.tome, livreMI, saga: saga ? saga.saga : null,
+  return { etat: 'nouvelle', titre, tome: analyse.tome, livreMI, saga: saga ? saga.saga : null, analyse,
     editeur: livreMI ? livreMI.editeur : livre.editeur, couverture: livre && livre.couverture };
 }
 

@@ -29,7 +29,15 @@ async function verifierEnMagasin(isbn) {
   }
   // Un autre livre a été scanné entre-temps, ou l'écran a été fermé
   if (numero !== numeroVerification || !modeVerification) return;
-  afficherVerdict(verdictMagasin(resultat, isbn));
+  const verdict = verdictMagasin(resultat, isbn);
+  // Série inconnue : on peut la découvrir (tomes parus, résumé…) sans rien ajouter
+  if (resultat.etat === 'nouvelle') {
+    verdict.action = { libelle: '📖 Découvrir la série', onclick: () => ouvrirDecouverte(resultat, (infos) => {
+      fermerScanner();
+      ajouterLivreScanne({ isbn, analyse: resultat.analyse, livreMI: resultat.livreMI, editeur: resultat.editeur, couverture: resultat.couverture, infos });
+    }) };
+  }
+  afficherVerdict(verdict);
   statutScanner('Vise un autre livre pour le vérifier');
 }
 
@@ -64,11 +72,18 @@ function verdictMagasin(r, isbn) {
     detail: r.titre ? `${r.titre} : numéro du tome introuvable.` : `ISBN ${isbn} : introuvable dans les catalogues (tome tout juste paru ?). Vérifie à l’œil.` };
 }
 
-function afficherVerdict({ icone, titre, detail, classe }) {
+function afficherVerdict({ icone, titre, detail, classe, action }) {
   const zone = document.getElementById('verdict-magasin');
   zone.className = 'verdict' + (classe ? ' ' + classe : '');
   zone.innerHTML = '<div class="verdict-icone"></div><div><div class="verdict-titre"></div><div class="verdict-detail"></div></div>';
   zone.querySelector('.verdict-icone').textContent = icone;
   zone.querySelector('.verdict-titre').textContent = titre;
   zone.querySelector('.verdict-detail').textContent = detail;
+  if (action) {
+    const bouton = document.createElement('button');
+    bouton.className = 'btn verdict-action';
+    bouton.textContent = action.libelle;
+    bouton.onclick = action.onclick;
+    zone.querySelector('.verdict-detail').parentNode.appendChild(bouton);
+  }
 }
