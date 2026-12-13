@@ -924,6 +924,15 @@ main {
 .verdict.ok { border-color: var(--ok); background: var(--ok-doux); }
 .verdict.manque { border-color: var(--accent); background: var(--accent-doux); }
 .verdict.alerte { border-color: var(--alerte); background: var(--alerte-doux); }
+.verdict-action { width: 100%; margin-top: 10px; }
+#isbn-decouvrir[hidden] { display: none; }
+
+/* Découverte d'une série pas encore dans la collection (fiche sans tomes, rien n'est enregistré) */
+.decouverte-histoire { font-size: 14px; line-height: 1.45; margin: 4px 0 12px; }
+.decouverte-histoire.attente { font-size: 13px; color: var(--text-sub); }
+.decouverte-histoire:empty { display: none; }
+.decouverte-pour-toi { padding: 10px 12px; border-radius: 14px; background: var(--accent-doux); font-size: 13.5px; margin-bottom: 6px; }
+.decouverte-boutons { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
 
 /* Scan en rafale : livres scannés sous la caméra, puis résumé à valider */
 .rafale-liste {

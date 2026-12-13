@@ -242,35 +242,52 @@ async function afficherLivreIsbn(isbn) {
   const modal = document.getElementById('isbn-modal');
   modal.classList.add('active');
   document.getElementById('isbn-fermer').onclick = () => modal.classList.remove('active');
-  document.getElementById('isbn-ajouter').onclick = async () => {
+  const livreScanne = { isbn, analyse, livreMI, editeur: vi.publisher, couverture: couvertureHttps };
+  document.getElementById('isbn-ajouter').onclick = () => {
     modal.classList.remove('active');
-    let titrePropose = titreAvecEdition(analyse);
-    // La même série existe dans une autre édition : corriger la série, ou en créer une à part ?
-    const exacte = bibliotheque.some(s => normaliserTitre(s.titre) === normaliserTitre(titrePropose));
-    const autreIndex = exacte ? -1 : bibliotheque.findIndex(s => titreSansEdition(s.titre) === cleTitre(analyse.serie) && editionDuTitre(s.titre) !== analyse.edition);
-    if (autreIndex !== -1) {
-      const autre = bibliotheque[autreIndex];
-      const action = await choisirAction(`Ta collection contient « ${autre.titre} » (édition ${editionDuTitre(autre.titre) || 'standard'}), mais ce livre est l'édition ${analyse.edition || 'standard'}.\n\n✏️ Corriger : toute la série devient « ${titrePropose} », tes tomes et tes lectures sont gardés.`, [
-        { libelle: `✏️ Corriger la série en « ${titrePropose} »`, valeur: 'corriger', principal: true },
-        { libelle: `➕ Créer la série « ${titrePropose} » à part`, valeur: 'creer' },
-        { libelle: `Ajouter quand même à « ${autre.titre} »`, valeur: 'ici' }
-      ]);
-      if (!action) return;
-      if (action === 'corriger') epinglerEditionMI(bibliotheque[changerTitreSerie(autreIndex, titrePropose)], livreMI);
-      if (action === 'ici') titrePropose = autre.titre;
-    }
-    const choix = await demanderSerieEtTome(titrePropose, analyse.tome || 1, 'Ajouter ce tome');
-    if (!choix) return;
-    await enregistrerSerie(choix.titre, choix.tome);
-    const serie = bibliotheque.find(m => normaliserTitre(m.titre) === normaliserTitre(choix.titre));
-    if (!serie) return;
-    const tome = serie.tomes.find(t => t.numero === choix.tome);
-    if (tome) Object.assign(tome, { isbn, isbnAuto: false });
-    if (!serie.editeur) serie.editeur = editeurFrancais(vi.publisher) || vi.publisher || '';
-    if (!serie.couverture && couvertureHttps) serie.couverture = couvertureHttps;
-    if (livreMI && !serie.miNom && normaliserTitre(serie.titre) === normaliserTitre(titreAvecEdition(analyse))) epinglerEditionMI(serie, livreMI);
-    sauvegarder();
+    ajouterLivreScanne(livreScanne);
   };
+  // Série pas encore dans la collection : on peut d'abord la découvrir (tomes parus, résumé…)
+  const decouvrir = document.getElementById('isbn-decouvrir');
+  const titre = titreAvecEdition(analyse);
+  decouvrir.hidden = !analyse.tome || bibliotheque.some(s => normaliserTitre(s.titre) === normaliserTitre(titre) || titreSansEdition(s.titre) === cleTitre(analyse.serie));
+  decouvrir.onclick = () => {
+    modal.classList.remove('active');
+    ouvrirDecouverte({ titre, tome: analyse.tome, livreMI, editeur: livreMI ? livreMI.editeur : vi.publisher, couverture: couvertureHttps },
+      (infos) => ajouterLivreScanne({ ...livreScanne, infos }));
+  };
+}
+
+// Ajoute le livre scanné (nouvelle série ou série existante). `infos` : auteur, genre, jaquette
+// déjà trouvés (fiche découverte), pour remplir la nouvelle série sans nouvelle recherche.
+async function ajouterLivreScanne({ isbn, analyse, livreMI, editeur, couverture, infos }) {
+  let titrePropose = titreAvecEdition(analyse);
+  // La même série existe dans une autre édition : corriger la série, ou en créer une à part ?
+  const exacte = bibliotheque.some(s => normaliserTitre(s.titre) === normaliserTitre(titrePropose));
+  const autreIndex = exacte ? -1 : bibliotheque.findIndex(s => titreSansEdition(s.titre) === cleTitre(analyse.serie) && editionDuTitre(s.titre) !== analyse.edition);
+  if (autreIndex !== -1) {
+    const autre = bibliotheque[autreIndex];
+    const action = await choisirAction(`Ta collection contient « ${autre.titre} » (édition ${editionDuTitre(autre.titre) || 'standard'}), mais ce livre est l'édition ${analyse.edition || 'standard'}.\n\n✏️ Corriger : toute la série devient « ${titrePropose} », tes tomes et tes lectures sont gardés.`, [
+      { libelle: `✏️ Corriger la série en « ${titrePropose} »`, valeur: 'corriger', principal: true },
+      { libelle: `➕ Créer la série « ${titrePropose} » à part`, valeur: 'creer' },
+      { libelle: `Ajouter quand même à « ${autre.titre} »`, valeur: 'ici' }
+    ]);
+    if (!action) return;
+    if (action === 'corriger') epinglerEditionMI(bibliotheque[changerTitreSerie(autreIndex, titrePropose)], livreMI);
+    if (action === 'ici') titrePropose = autre.titre;
+  }
+  const choix = await demanderSerieEtTome(titrePropose, analyse.tome || 1, 'Ajouter ce tome');
+  if (!choix) return;
+  await enregistrerSerie(choix.titre, choix.tome);
+  const serie = bibliotheque.find(m => normaliserTitre(m.titre) === normaliserTitre(choix.titre));
+  if (!serie) return;
+  const tome = serie.tomes.find(t => t.numero === choix.tome);
+  if (tome) Object.assign(tome, { isbn, isbnAuto: false });
+  if (!serie.editeur) serie.editeur = editeurFrancais(editeur) || editeur || '';
+  if (!serie.couverture && couverture) serie.couverture = couverture;
+  for (const champ of ['auteur', 'genre', 'couverture']) if (infos && infos[champ] && !serie[champ]) serie[champ] = infos[champ];
+  if (livreMI && !serie.miNom && normaliserTitre(serie.titre) === normaliserTitre(titreAvecEdition(analyse))) epinglerEditionMI(serie, livreMI);
+  sauvegarder();
 }
 
 // --- Scan du code-barres (bibliothèque ZXing, chargée seulement à la première utilisation) ---
